@@ -1,0 +1,4 @@
+cairosvg==2.9.1
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
+skia-python==144.1
