@@ -1,4 +1,4 @@
-"""Skia drawing tools and cached textures for the 576-unit animation stage."""
+"""Scene drawing primitives: 576-unit camera, textured layers, lettering and orbital effects."""
 
 from contextlib import contextmanager
 from functools import lru_cache
@@ -101,6 +101,8 @@ def spark(canvas, center, level, radius, color=MINT, alpha=1):
 
 @lru_cache(None)
 def typeface(style):
+    if style == "display":
+        return skia.Typeface.MakeFromFile(str(MEDIA / "anton.ttf"))
     family = {"clock": "Liberation Serif", "code": "DejaVu Sans Mono"}.get(style, "Liberation Sans")
     weight = {
         "normal": skia.FontStyle.Normal,
@@ -192,21 +194,15 @@ def earth_maps():
     )
 
 
-def planet(canvas, frame, radius, emblem):
+def planet(canvas, frame, radius):
     base, longitude, latitude, light, haze, opacity = earth_maps()
     texture = cv2.remap(
         base, longitude + ((frame - 100) * 20) % 2048, latitude, cv2.INTER_LINEAR, borderMode=cv2.BORDER_WRAP
     )
-    rgb = texture * light * np.array([0.89, 1.28, 1.46], np.float32) + haze + [1, 7, 12]
+    rgb = texture * light * np.array([0.65, 1.5, 1.33], np.float32) + haze + np.float32([1, 7, 12])
     ball = skia.Image.fromarray(np.uint8(np.dstack((rgb.clip(0, 255), opacity))), colorType=RGBA)
     glow(canvas, 0, 0, radius * 1.5, 0x62CAFF, 0.44)
     with place(canvas, 0, 0, radius / 100, -19):
         picture(canvas, ball, -101, -101, 202)
         canvas.drawCircle(0, 0, 99.7, brush(0xD2F6FF, 0.56, 1.1))
-        canvas.drawOval(RECT(-130, -32, 260, 64), brush(MINT, 0.41, 1))
-        for index in range(4):
-            angle = 0.073 * frame + index * tau / 4
-            spark(canvas, 130 * cos(angle), 32 * sin(angle), 13)
-    if emblem:
-        glow(canvas, 0, 0, radius * 0.75, MINT, 0.35 * emblem)
-        mark(canvas, 0, 0, radius * 0.81, WHITE, emblem, 13 * (1 - emblem))
+        spark(canvas, -68, -72, 47, 0xDAF9FF, 0.9)

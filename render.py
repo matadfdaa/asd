@@ -3,7 +3,7 @@
 import argparse
 import subprocess
 import wave
-from functools import lru_cache, partial
+from functools import partial
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -11,27 +11,37 @@ import cv2
 import numpy as np
 import skia
 
-from graphics import GOLD, RECT, brush, picture, text
+from graphics import GOLD, ease, picture, text
+from optics import grade, shutter
 from plates import CAPTIONS, MEDIA, prepare
 from scenes import SHOTS
 
-FPS = 30
-COUNT = SHOTS[-1][0]
+FPS = 60
+COUNT = SHOTS[-1][0] * 2
 
 
 def score():
     rate = 44100
     track = np.zeros(COUNT * rate // FPS)
     random = np.random.default_rng(157)
+    for frame in (22, 51, 75, 107, 145, 181, 214, 250, 284, 320, 359, 391, 427, 465, 500, 535, 567):
+        start = (frame - 6) * rate // 30
+        time = np.arange(rate // 2) / rate - 0.2
+        noise = random.standard_normal(time.size)
+        air = np.convolve(noise, np.hanning(26) / 13, mode="same")
+        whoosh = air * np.exp(-(((time + 0.035) / 0.077) ** 2)) * 0.19
+        bass = np.sin(2 * np.pi * (58 * time + 1.1 * (1 - np.exp(-44 * time.clip(0)))))
+        hit = bass * (time > 0) * np.exp(-15 * time.clip(0)) * 0.109
+        track[start : start + time.size] += whoosh + hit
     for index in range(1, 17):
-        start = round((602 + 42 * index / 16) * rate / FPS)
+        start = round((602 + 42 * index / 16) * rate / 30)
         time = np.arange(2205) / rate
         click = random.standard_normal(time.size) * 0.022 + 0.054 * np.sin(
             2 * np.pi * time * (650 + index % 3 * 140)
         )
         track[start : start + time.size] += click * np.exp(-140 * time)
     for number, frequency in ((581, 523.25), (590, 783.99), (646, 659.25), (650, 987.77)):
-        start = number * rate // FPS
+        start = number * rate // 30
         time = np.arange(41895) / rate
         tone = np.sin(2 * np.pi * time * frequency) + 0.22 * np.sin(4 * np.pi * time * frequency)
         track[start : start + time.size] += 0.056 * tone * (1 - np.exp(-170 * time)) * np.exp(-6 * time)
@@ -40,64 +50,32 @@ def score():
         audio.writeframes(np.int16(track * 32767).tobytes())
 
 
-def caption(canvas, frame):
-    for start, end, _, half in CAPTIONS:
+def render(index, size):
+    frame = index / 2
+    scene = next(draw for end, draw in SHOTS if frame < end)
+    pixels = grade(shutter(scene, frame, size), frame)
+    for start, end, _, half in CAPTIONS + [(322, 354, 0, 59)]:
         if start <= frame <= end:
-            canvas.drawRect(RECT(282 - half, 536, 2 * half + 12, 28), brush(0, 0.92))
-            picture(canvas, f"line{start}", 288 - half, 539, half * 2)
+            surface = skia.Surface(size, size)
+            canvas = surface.getCanvas()
+            canvas.scale(size / 576, size / 576)
+            alpha = ease(frame, start, start + 2) * ease(frame, end, end - 2)
+            level = 517 + (1 - alpha) * 13
+            canvas.drawOval(
+                skia.Rect.MakeXYWH(240 - half, level - 18, 2 * half + 96, 57),
+                skia.Paint(Color=int(alpha * 168) << 24, ImageFilter=skia.ImageFilters.Blur(15, 15)),
+            )
+            if start == 322:
+                text(canvas, "CHATGPT", 288, level + 17, 18, GOLD, alpha, "italic")
+            else:
+                picture(canvas, f"line{start}", 288 - half * 1.08, level, 2 * half * 1.08, alpha=alpha)
+            layer = surface.makeImageSnapshot().toarray(alphaType=skia.AlphaType.kPremul_AlphaType)
+            pixels = cv2.add(
+                cv2.multiply(pixels, cv2.cvtColor(255 - layer[:, :, 3], cv2.COLOR_GRAY2BGR), scale=1 / 255),
+                cv2.cvtColor(layer, cv2.COLOR_BGRA2BGR),
+            )
             break
-    if 322 <= frame < 354:
-        canvas.drawRect(RECT(229, 536, 118, 28), brush(0, 0.93))
-        text(canvas, "CHATGPT", 288, 556, 17, GOLD, style="italic")
-
-
-@lru_cache(None)
-def grain(size):
-    random = np.random.default_rng(18)
-    return random.normal(0, 2.2, (size, size)).astype("int16")
-
-
-def finish(pixels, frame):
-    size = pixels.shape[0]
-    if 151 <= frame <= 182:
-        random = np.random.default_rng(frame)
-        for _ in range(10):
-            row = random.integers(size)
-            section = pixels[row : row + random.integers(7, 77)]
-            section[:] = np.roll(section, random.integers(-37, 38), axis=1)
-        pixels[:, :, 0] = np.roll(pixels[:, :, 0], -6, axis=1)
-        pixels[:, :, 2] = np.roll(pixels[:, :, 2], 5, axis=1)
-    if 144 <= frame <= 150 or 213 <= frame <= 216 or 107 <= frame <= 110:
-        matte = cv2.cvtColor(pixels, cv2.COLOR_BGR2GRAY)
-        _, mask = cv2.threshold(matte, 93, 255, cv2.THRESH_BINARY)
-        if frame in (107, 108, 109, 110, 147, 148, 149, 150, 213):
-            mask = 255 - mask
-        return cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR)
-    if frame >= 567:
-        return pixels
-    amount = 0
-    for peak in (19, 36, 74, 105, 111, 151, 182, 184, 211, 217, 281, 321, 356, 428):
-        amount = max(amount, 1 - abs(frame - peak) / 6)
-    if amount:
-        center = (size / 2, size / 2)
-        for step in (1, 2, 3):
-            matrix = cv2.getRotationMatrix2D(center, 0.17 * step * amount, 1 + 0.017 * step * amount)
-            smear = cv2.warpAffine(pixels, matrix, (size, size))
-            pixels = cv2.addWeighted(pixels, 0.78, smear, 0.22, 0)
-    noise = np.roll(grain(size), (frame * 157, frame * 311), axis=(0, 1))
-    return cv2.add(pixels, cv2.merge([noise] * 3), dtype=cv2.CV_8U)
-
-
-def render(frame, size):
-    surface = skia.Surface(size, size)
-    canvas = surface.getCanvas()
-    canvas.clear(0xFF020305)
-    canvas.scale(size / 576, size / 576)
-    draw = next(scene for end, scene in SHOTS if frame < end)
-    draw(canvas, frame)
-    caption(canvas, frame)
-    pixels = surface.makeImageSnapshot().toarray(colorType=skia.ColorType.kBGRA_8888_ColorType)
-    return finish(cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR), frame).tobytes()
+    return pixels.tobytes()
 
 
 def encode(clip, output, size):
@@ -152,7 +130,7 @@ def encode(clip, output, size):
         "+faststart",
         str(output),
     ]
-    with Pool(5) as pool, subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
+    with Pool(8) as pool, subprocess.Popen(command, stdin=subprocess.PIPE) as encoder:
         for first in range(0, COUNT, 25):
             frames = range(first, min(first + 25, COUNT))
             for pixels in pool.imap(partial(render, size=size), frames):

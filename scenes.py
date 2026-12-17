@@ -10,6 +10,7 @@ from graphics import (
     MINT,
     RECT,
     WHITE,
+    asset,
     brush,
     ease,
     glow,
@@ -26,114 +27,168 @@ from graphics import (
     text,
     tint,
 )
+from optics import bump
+
+
+def fog(canvas, frame, alpha=1):
+    picture(
+        canvas, "haze", -240 + 133 * cos(frame * 0.013), -232 + 124 * sin(frame * 0.019), 1024, alpha=alpha
+    )
+    glow(canvas, 94 + 74 * sin(frame * 0.062), 117, 378, 0x16B988, 0.31 * alpha)
+
+
+def dust(canvas, frame, amount=1):
+    for angle, distance, weight in particles(118):
+        left = (angle * 119 + frame * (0.32 + weight) * 1.8) % 699 - 61
+        top = (distance * 714 - frame * (weight + 0.4) * 2.9) % 698 - 63
+        radius = 0.3 + weight**9 * 12
+        strength = (0.37 + 0.28 * cos(frame * 0.11 + angle * 3)) * amount
+        if radius > 3:
+            glow(canvas, left, top, radius * 1.78, MINT, 0.52 * strength)
+        else:
+            canvas.drawCircle(left, top, radius, brush(WHITE, strength))
+
+
+def soft(canvas, name, left, top, width, blur, opacity=1):
+    image = asset(name)
+    paint = brush(WHITE, opacity)
+    paint.setImageFilter(skia.ImageFilters.Blur(blur, blur))
+    canvas.drawImageRect(
+        image,
+        RECT(left, top, width, width * image.height() / image.width()),
+        skia.SamplingOptions(skia.FilterMode.kLinear),
+        paint,
+    )
+
+
+def chrome(canvas, frame, center, level, width, yaw, angle=0):
+    with place(canvas, center, level, 1, angle):
+        canvas.scale(max(0.036, abs(cos(yaw))), 1)
+        depth = width * 0.067 * sin(yaw) / max(0.036, abs(cos(yaw)))
+        for step in range(12, 0, -1):
+            picture(
+                canvas,
+                "chrome",
+                -width / 2 + depth * step / 12,
+                -width / 2,
+                width,
+                color=0x8CD5C4 if step in (2, 12) else 0x134038,
+            )
+        picture(canvas, "chrome", -width / 2, -width / 2, width)
+        spark(canvas, cos(frame * 0.096) * width * 0.39, -0.33 * width, 0.23 * width, WHITE, 0.81)
+
+
+def face(canvas, center, eyes, scale, angle=0, plate="hero", alpha=1):
+    with place(canvas, center, eyes, scale, angle):
+        picture(canvas, plate, -446, -266, 928, alpha=alpha)
+
+
+def title(canvas, label, level, width, color=WHITE, alpha=1):
+    from graphics import typeface
+
+    font = skia.Font(typeface("display"), 130)
+    with place(canvas, 288, level):
+        canvas.scale(width / font.measureText(label), 1)
+        text(canvas, label, 0, 0, 130, color, alpha, "display")
 
 
 def opening(canvas, frame):
-    zoom = (
-        0.73 + 0.011 * frame + 1.8 * ease(frame, 12, 27) + 6 * ease(frame, 26, 40) + 15 * ease(frame, 41, 62)
-    )
-    focus = ease(frame, 9, 32)
-    center, level = 245 + 43 * focus, 183 + 105 * focus
-    with place(canvas, center, level, zoom):
-        canvas.translate(-395, -267)
-        glow(canvas, 485, 268, 630, 0xCCF6F5, 0.5, 0.69)
-        for index in range(48):
-            position = 2 + index * 20
-            length = 12 + (sin(index * 0.46 - frame * 0.12) ** 2) * 90
-            canvas.drawRoundRect(RECT(position, 295 - length / 2, 6, length), 3, 3, brush(WHITE, 0.19))
-        mark(canvas, 154, 169, 68, WHITE, 0.8)
-        text(canvas, "OpenAI", 592, 190, 54, WHITE, 0.89, align="left")
-        picture(canvas, "portrait", 0, 0, 928)
-        mark(canvas, 561, 644, 63, WHITE, 0.85)
-    if frame > 27:
-        radius = zoom * 10.2 + 165 * ease(frame, 50, 70) + 1050 * ease(frame, 67, 83)
-        opacity = ease(frame, 28, 44)
-        with place(canvas, center, level, radius / 100):
-            if frame < 51:
-                aperture = 1 + 2.1 * ease(frame, 37, 51)
-                eye = (
+    fog(canvas, frame, 0.73)
+    if frame < 36:
+        with place(canvas, 288, 212, 1 + frame * 0.008, -6 + frame * 0.23):
+            canvas.translate(-288, -212)
+            title(canvas, "OPENAI", 258, 538, WHITE, 0.83)
+        zoom = 0.96 + 0.006 * frame + 1.14 * ease(frame, 13, 24) + 1.67 * ease(frame, 28, 37)
+        center = 290 + 52 * zoom * ease(frame, 16, 36)
+        face(canvas, center, 227 + 57 * ease(frame, 16, 36), zoom, 3.1 * cos(frame * 0.13))
+        spark(canvas, 67 + 28 * frame, 334 - frame * 4, 124, MINT, 0.35)
+        dust(canvas, frame)
+    else:
+        zoom = 4.2 + 0.23 * (frame - 36) + 12 * ease(frame, 44, 55) + 39 * ease(frame, 57, 72)
+        aperture = 10.7 * zoom + 1320 * ease(frame, 68, 78)
+        with place(canvas, 288, 287, 1, -5 + 7 * sin(frame * 0.098)):
+            picture(canvas, "silver", -395 * zoom, -267.5 * zoom, 928 * zoom)
+            with place(canvas, 0, 0, aperture / 100):
+                limit = 1.32 + ease(frame, 46, 60) * 2.2
+                aperture_path = (
                     skia.Path()
-                    .moveTo(-131, 0)
-                    .quadTo(-50, -158 * aperture, 132, -10)
-                    .quadTo(41, 107 * aperture, -131, 0)
+                    .moveTo(-149, 10)
+                    .quadTo(-30, -151 * limit, 156, 1)
+                    .quadTo(29, 124 * limit, -149, 10)
                 )
-                canvas.clipPath(eye, doAntiAlias=True)
-            picture(canvas, iris(), -100, -100, 200, alpha=opacity)
-            spark(canvas, 35, -31, 27, WHITE, 0.73 * opacity)
-            canvas.drawRoundRect(RECT(27, -49, 6, 16), 1, 1, brush(WHITE, opacity * 0.82))
-            canvas.drawRoundRect(RECT(36, -47, 4, 13), 1, 1, brush(WHITE, opacity * 0.8))
-            mark(canvas, 0, 0, 34, MINT, opacity * ease(frame, 77, 68), (frame - 60) * 1.5)
-            glow(canvas, 0, 0, 37, MINT, 0.34 * opacity)
-    canvas.drawColor(tint(0, ease(frame, 66, 80)))
-    if frame < 6:
-        canvas.drawColor(tint(WHITE, [0.07, 0.76, 0.92, 0.48, 0.11, 0][int(frame)]))
+                canvas.clipPath(aperture_path, doAntiAlias=True)
+                picture(canvas, iris(), -100, -100, 200, alpha=0.55 + 0.45 * ease(frame, 35, 56))
+                mark(canvas, 0, 0, 32, WHITE, ease(frame, 42, 53) * ease(frame, 73, 63), frame * 2.3)
+                spark(canvas, 28, -29, 46, WHITE, 0.92)
+                canvas.drawOval(RECT(-76, -48, 95, 13), brush(WHITE, 0.21))
+        if frame > 59:
+            stars(canvas, (frame - 60) * 0.021, 395, ease(frame, 60, 76), 0.087)
+        canvas.drawColor(tint(0, ease(frame, 70, 76)))
 
 
-def universe(canvas, frame):
-    caster = frame >= 107
-    zoom = ease(frame, 137, 150) if caster else ease(frame, 95, 109)
-    entrance = 1 - ease(frame, 107, 118) if caster else 0
-    stars(canvas, (frame - 74) * 0.009 + zoom * 0.57, 1300, 1.5, 0.012 + zoom * 0.64)
-    if caster:
-        for index in range(17):
-            level = ((index * 40 + frame * 1.3) % 680) - 42
-            for col in range(-1, 4):
-                text(
-                    canvas,
-                    "ChatGPT",
-                    col * 194 + 94 + 14 * sin(index + frame * 0.04),
-                    level,
-                    38,
-                    0xB7EFDF,
-                    0.104,
-                )
-    with place(canvas, 288, 288, 1 + zoom * 1.26 + entrance * 0.43, entrance * 14 - zoom * 8):
+def orbit(canvas, frame):
+    reveal = ease(frame, 100, 111)
+    with place(canvas, 288, 288, 1, 12 * sin(0.062 * frame)):
         canvas.translate(-288, -288)
-        if caster:
-            glow(canvas, 288, 156, 192, 0x408577, 0.34)
-            picture(canvas, "caster", 0, 12)
-        center = 292 + 4 * sin(frame * 0.27)
-        level = (311 if caster else 287) + 4 * cos(frame * 0.23)
-        with place(canvas, center, level):
-            radius = 99 if caster else 72 + 13 * ease(frame, 78, 98)
-            planet(canvas, frame, radius * (0.15 + 0.85 * ease(frame, 73, 84)), ease(frame, 112, 129))
-        if caster:
-            picture(canvas, "hands", 0, 4 * sin(frame * 0.15))
-            spark(canvas, 301, 192 + 4 * sin(frame * 0.15), 48, MINT, 0.78)
-    if frame in (105, 106):
-        canvas.drawColor(tint(0, 0.9))
+        fog(canvas, frame, 0.38)
+        stars(
+            canvas,
+            (frame - 75) * 0.013 + 0.44 * ease(frame, 98, 110),
+            910,
+            1.4,
+            0.022 + 0.54 * bump(frame, 106, 5),
+        )
+    if frame >= 107:
+        title(canvas, "CHATGPT", 190, 560, WHITE, 0.43)
+        face(
+            canvas,
+            288 + 24 * sin(frame * 0.18),
+            154 + 15 * cos(frame * 0.25),
+            0.79 + 0.05 * sin(frame * 0.13) + 0.68 * ease(frame, 136, 148),
+            -8 + 7 * sin(0.13 * frame),
+        )
+        canvas.drawRect(
+            RECT(0, 210, 576, 366),
+            skia.Paint(Shader=skia.GradientShader.MakeLinear([(0, 210), (0, 552)], [0, 0xFF000000])),
+        )
+    radius = (
+        83 + 54 * ease(frame, 73, 93) + 124 * bump(frame, 107, 4) - 15 * reveal + 193 * ease(frame, 137, 148)
+    )
+    with place(canvas, 290 + 14 * sin(frame * 0.13), 283 + 111 * reveal + 11 * cos(frame * 0.18)):
+        planet(canvas, frame, radius)
+        for index in range(3):
+            with place(canvas, 0, 0, radius / 100, frame * 1.4 + index * 33):
+                canvas.drawOval(RECT(-146, -35, 292, 70), brush(MINT, 0.34, 0.44))
+                phase = frame * 0.1 + index * 2.56
+                spark(canvas, 146 * cos(phase), 35 * sin(phase), 20, WHITE, 0.91)
+        if frame > 110:
+            chrome(canvas, frame, 0, 0, radius * 0.97, ease(frame, 132, 111) * 1.52, frame * 0.8 - 84)
+    dust(canvas, frame, 0.72)
 
 
 def glitch(canvas, frame):
-    jump = ease(frame, 173, 183)
-    with place(
-        canvas,
-        290 + 33 * sin(frame * 0.62),
-        245 + 16 * cos(frame * 0.71),
-        1.7 + jump + 1.2 * (1 - ease(frame, 151, 160)),
-        2 + 9 * sin(frame * 0.29) + jump * 27,
-    ):
-        picture(canvas, "portrait", -447, -273, 928)
-    for index in range(24):
-        line = "0110101   110110  001001   10110   0111  01010  001101   100101"
+    zoom = 1.76 + 0.62 * bump(frame, 155, 3) + 0.96 * bump(frame, 168, 5)
+    with place(canvas, 289, 224, 1, 9 * sin(frame * 0.31)):
+        for sign in (-1, 1):
+            face(canvas, sign * 180, -39, zoom, 5 * sign, "hero", 0.33)
+        face(canvas, 29 * cos(frame * 0.33), 0, zoom, 0, "silver" if frame < 168 else "hero")
+    for index in range(30):
+        line = "  0 1 1 0   0 0 1   1 0   0 1 1  1 1 0   1 0 0 1   1 0   1 1 0"
         text(
             canvas,
             line,
-            288 + 100 * sin(index * 1.5 + frame * 0.03),
-            ((32 * index + frame * 5) % 650) - 20,
-            24,
-            MINT if index % 6 == 1 else WHITE,
-            0.06 + 0.075 * sin(index * 0.75 + frame * 0.18),
+            288 + 53 * sin(index + frame * 0.31),
+            (index * 25 + frame * 6) % 660 - 33,
+            18,
+            MINT,
+            0.22 + 0.21 * cos(index + frame * 0.24),
             "code",
         )
-    for angle, distance, weight in particles(26):
-        side = 310 + 360 * cos(angle) * distance
-        level = (weight * 850 - frame * (3 + weight * 7)) % 850 - 120
-        if abs(side - 288) > 105:
-            mark(
-                canvas, side, level, 20 + weight**3 * 125, WHITE, 0.08 + weight * 0.39, frame * 2 + angle * 57
-            )
-    glow(canvas, 357, 499, 520, MINT, 0.14)
+    with place(canvas, 288, 275, 1, -11):
+        for index in range(4):
+            left = (index * 211 - frame * 12) % 865 - 446
+            soft(canvas, "chrome", left, -416 + index * 204, 169, 3 + index, 0.72)
+    dust(canvas, frame, 1.35)
 
 
 def spiral_point(step, factor=1):
@@ -175,16 +230,14 @@ def clock():
     return surface.makeImageSnapshot()
 
 
-def time_tunnel(canvas, frame):
-    falling = frame >= 212
-    elapsed = frame - (217 if falling else 183)
-    center = 255 + 26 * cos(frame * 0.089)
-    level = 225 + 37 * sin(frame * 0.077)
-    with place(canvas, center, level, 1.17 + (0.44 if falling else 0), elapsed * (-1.91 if falling else 3.2)):
-        if falling:
-            canvas.skew(0.26, -0.08)
+def tunnel(canvas, frame):
+    dive = ease(frame, 205, 221)
+    exit_shot = ease(frame, 272, 285)
+    angle = (frame - 181) * 3.4 + 141 * dive - 9.3 * max(0, frame - 221) + exit_shot * 187
+    with place(canvas, 288, 265, 1.18 + 0.39 * dive + exit_shot * 2, angle):
+        canvas.skew(0.23 * dive, -0.13 * dive)
         picture(canvas, clock(), -625, -625, 1250)
-        for hand, length in [(elapsed * 3.1, 249), (-elapsed * 1.7, 181)]:
+        for hand, length in [(frame * 4.1, 262), (-frame * 2.6, 166)]:
             with place(canvas, 0, 0, 1, hand):
                 polygon(
                     canvas,
@@ -192,204 +245,220 @@ def time_tunnel(canvas, frame):
                     brush(0x111113),
                 )
         canvas.drawCircle(0, 0, 13, brush(0x141617))
-        mark(canvas, 0, 0, 17)
-    if falling:
-        for index, (angle, distance, weight) in enumerate(particles(13)):
-            theta = angle + 0.017 * elapsed
-            radius = 130 + distance * 300
-            with place(
-                canvas, 288 + radius * cos(theta), 290 + radius * sin(theta), 0.34 + 0.8 * weight, theta * 95
-            ):
-                if index % 3 == 0:
-                    mark(canvas, 0, 0, 87, 0x06080A)
-                else:
-                    canvas.drawRoundRect(RECT(-47, -40, 94, 80), 16, 16, brush(0x090909))
-                    canvas.drawRoundRect(RECT(-41, -35, 82, 65), 13, 13, brush(WHITE, 0.7, 2))
-                    text(canvas, ["", "</>", "↑", "∑", "{ }", "+"][index % 6], 0, 9, 33, WHITE, 1, "code")
-        with place(
+    canvas.drawColor(tint(0x011312, 0.18 + 0.21 * dive))
+    glow(canvas, 266, 269, 201, MINT, 0.48 * dive)
+    if frame < 213:
+        face(
             canvas,
-            294 + 20 * sin(frame * 0.08),
-            271 + 19 * sin(elapsed * 0.082),
-            0.93 + 0.2 * exp(-max(0, elapsed) / 10),
-            9 * sin(elapsed * 0.09) - 32 * exp(-max(0, elapsed) / 7),
-        ):
-            picture(canvas, "fall", -288, -244)
-        canvas.drawColor(tint(0, ease(frame, 273, 284) * 0.89))
-    else:
-        tilt = 8 - 29 * ease(frame, 190, 209) - 43 * ease(frame, 205, 213)
-        with place(
-            canvas,
-            288 + 50 * sin(elapsed * 0.12),
-            318 + 17 * cos(elapsed * 0.15),
-            1.17 + 0.53 * ease(frame, 202, 213),
-            tilt,
-        ):
-            picture(canvas, "lean", -269, -293)
-    if frame == 212:
-        canvas.drawColor(tint(0, 0.98))
-
-
-def signal(canvas, frame, alpha):
-    for index in range(34):
-        center = 288 + (index - 16.5) * 17
-        height = 3 + (0.35 + 0.65 * sin(index * 0.3 - frame * 0.09) ** 2) * (
-            27 + sin(index * 2.43 + frame * 0.24) * 22
+            278 + 38 * sin(0.17 * frame),
+            239,
+            1.16 + 0.38 * ease(frame, 181, 201) + dive * 1.4,
+            6 - 28 * ease(frame, 188, 206) - 56 * dive,
         )
-        canvas.drawLine(center, 288 - height, center, 288 + height, brush(MINT, alpha, 6))
+    else:
+        scale = 1.42 - 0.61 * ease(frame, 213, 238) + 0.18 * cos(frame * 0.084) - 0.52 * exit_shot
+        with place(
+            canvas,
+            289 + 17 * cos(frame * 0.16),
+            276 + 31 * sin(frame * 0.11),
+            scale,
+            -41 * (1 - dive) + 17 * sin(frame * 0.11) + exit_shot * 99,
+        ):
+            picture(canvas, "fall", -272, -250)
+    for index in range(14):
+        depth = ((frame - 180) * 0.018 + index * 0.618) % 1
+        theta = angle * 0.009 + index * 2.4
+        radius = 100 + 237 * depth
+        with place(
+            canvas,
+            288 + radius * cos(theta),
+            289 + radius * sin(theta),
+            0.12 + depth**2 * 1.38,
+            angle * 0.42 + index * 39,
+        ):
+            soft(canvas, "chrome", -76, -76, 152, 0.7 + depth**4 * 6, depth**0.5)
+    spark(canvas, 88 + 210 * dive, 384 + 98 * sin(frame * 0.07), 116, MINT, 0.49)
 
 
-def encounter(canvas, frame):
-    reveal = ease(frame, 302, 326)
-    zoom = 1.15 - 0.557 * reveal - 0.008 * sin(frame * 0.19)
-    rise = 210 * (1 - reveal)
-    glow(canvas, 400, 287, 327, MINT, 0.23 * reveal)
-    stars(canvas, (frame - 280) * 0.002, 395, 0.37 * reveal)
-    signal(canvas, frame, reveal * 0.16)
-    with place(canvas, 413 + 195 * (1 - reveal), 255, 1 + 0.036 * sin(frame * 0.19)):
-        for index in range(4):
-            canvas.drawCircle(0, 0, 132 + index * 8, brush(MINT, reveal * (0.26 - index * 0.05), 0.75))
-        glow(canvas, 0, 0, 143, MINT, 0.29 * reveal)
-        mark(canvas, 0, 0, 221, WHITE, reveal, 65 * (1 - reveal))
-        text(canvas, "ChatGPT", 0, 209, 37, WHITE, reveal)
-    picture(canvas, "palm", 0, rise, alpha=reveal)
-    shoulder = 121 + 29 * reveal + (7 - 6 * reveal) * sin(frame * 0.18)
-    with place(canvas, 213 - 98 * reveal, shoulder, zoom):
-        picture(canvas, "point", -114, -109)
-    tip = (213 - 98 * reveal + 94 * zoom, shoulder + 110 * zoom)
-    spark(canvas, *tip, 43, MINT, ease(frame, 294, 310))
-    if frame > 323:
-        phase = ease(frame, 323, 341)
-        spark(canvas, tip[0] + phase * (411 - tip[0]), tip[1] + phase * (255 - tip[1]), 47, MINT, 1 - phase)
-        glow(canvas, 413, 255, 222, WHITE, 0.39 * exp(-(((frame - 342) / 3) ** 2)))
-    canvas.drawColor(tint(WHITE, 0.69 * (1 - ease(frame, 282, 293))))
-
-
-def montage(canvas, frame):
-    phase = ease(frame, 378, 403)
-    rise = 150 * (1 - phase)
-    with place(canvas, 0, rise):
-        mark(canvas, 74, 102, 223, WHITE, 0.23 * phase, frame * 0.14)
-        for col in range(15):
-            for row in range(24):
-                text(
-                    canvas,
-                    "01"[(col * col + row * 13 + int(frame / 4)) % 2],
-                    360 + col * 16,
-                    row * 16 + (frame % 4) * 4,
-                    15,
-                    MINT,
-                    (0.25 + 0.24 * sin(col * 13 + row * 0.3 + frame * 0.1)) * phase,
-                    "code",
-                )
-        with place(canvas, 42, 365, 0.65, -15):
-            planet(canvas, frame, 140, 0)
-        for index, label in enumerate(["OpenAI", "ChatGPT", "OpenAI", "ChatGPT"]):
-            text(canvas, label, 490 - index * 13, 407 + index * 44, 46, WHITE, phase * (0.43 - 0.085 * index))
-        signal(canvas, frame, phase * 0.15)
-    canvas.drawColor(tint(0, ease(frame, 416, 429)))
-    size = 0.973 - 0.22 * ease(frame, 385, 418) + 0.04 * sin(frame * 0.12)
-    with place(
+def touch(canvas, frame):
+    fog(canvas, frame, 0.42)
+    stars(canvas, frame * 0.003, 460, 0.84)
+    appear = ease(frame, 307, 324)
+    center = 268 - 125 * appear + 18 * cos(frame * 0.189)
+    level = 214 + 53 * appear + 12 * sin(frame * 0.19)
+    picture(canvas, "palm", center - 132, level - 244, 706)
+    if frame > 305:
+        face(canvas, 782 - 312 * appear, 211 + 14 * sin(frame * 0.16), 1.64 - 0.22 * appear, -5, alpha=appear)
+    glow(canvas, center, level + 19, 237, MINT, 0.53)
+    for index in range(6):
+        radius = 122 + ((frame - 284) * 2.6 + index * 17) % 102
+        with place(canvas, center, level, 1, -27 + index * 13 + frame * 0.19):
+            canvas.drawOval(
+                RECT(-radius, -0.56 * radius, 2 * radius, 1.12 * radius),
+                brush(MINT, (223 - radius) / 200, 0.7),
+            )
+    chrome(
         canvas,
-        288 + 14 * sin(frame * 0.19),
-        293 - 29 * phase + 12 * sin(frame * 0.14),
-        size,
-        -5 + 6 * sin(frame * 0.22),
-    ):
-        picture(canvas, "bow", -280, -325)
+        frame,
+        center,
+        level,
+        241 - 72 * appear,
+        1.52 * ease(frame, 302, 282) + 0.5 * sin(frame * 0.14),
+        frame * 0.89 - 278,
+    )
+    spark(canvas, center, level + 119 - 29 * appear, 135, MINT, 0.9)
+    dust(canvas, frame)
 
 
-def floor(canvas, frame, progress):
-    top = 569 - 166 * progress
-    for index in range(24, 0, -1):
-        far = 2.2 / (index + 1.4 - (frame * 0.026) % 1)
-        near = 2.2 / (index + 0.4 - (frame * 0.026) % 1)
-        upper, lower = top + far * 118, top + near * 118
-        if upper > 576:
-            continue
-        for column in range(-23, 24):
-            if (column + index) % 2:
+@lru_cache(None)
+def panel(index):
+    surface = skia.Surface(650, 810)
+    canvas = surface.getCanvas()
+    canvas.clear(0xFF071010)
+    canvas.scale(1.25, 1.25)
+    fog(canvas, index * 37, 0.63)
+    if index == 0:
+        face(canvas, 258, 271, 1.34, -6, "silver")
+        mark(canvas, 255, 557, 65)
+    elif index == 1:
+        with place(canvas, 258, 301):
+            planet(canvas, 122, 199)
+        text(canvas, "OpenAI", 258, 598, 57)
+    elif index == 2:
+        picture(canvas, clock(), -449, -363, 1302)
+        picture(canvas, "fall", -20, 73, 509)
+    elif index == 3:
+        picture(canvas, iris(), -140, -81, 802)
+        mark(canvas, 260, 319, 132)
+    elif index == 4:
+        chrome(canvas, 211, 260, 273, 397, 0.29, -7)
+        text(canvas, "ChatGPT", 260, 568, 81)
+    else:
+        for row in range(8):
+            text(canvas, "ChatGPT", 261, 86 * row + 84, 108, WHITE if row == 3 else MINT, 1, "display")
+    return surface.makeImageSnapshot()
+
+
+def gallery(canvas, frame):
+    canvas.clear(0xFF020405)
+    pan = (
+        305 * ease(frame, 356, 373)
+        + 65 * ease(frame, 373, 388)
+        + 504 * ease(frame, 387, 397)
+        + 92 * ease(frame, 397, 420)
+    )
+    with place(canvas, 288, 288, 1 + 1.3 * bump(frame, 391, 4), -13 + 23 * ease(frame, 359, 426)):
+        for column in range(-2, 6):
+            horizontal = 273 * column - pan
+            if abs(horizontal) > 689:
                 continue
-            points = [
-                (288 + offset * zoom * 109, vertical)
-                for offset, zoom, vertical in (
-                    (column, far, upper),
-                    (column + 1, far, upper),
-                    (column + 1, near, lower),
-                    (column, near, lower),
+            for row in range(-1, 2):
+                level = 326 * row + 58 * sin(frame * 0.094 + column)
+                picture(
+                    canvas, panel((column + row * 2 + 7) % 6), horizontal - 128, level - 159, 254, alpha=0.65
                 )
-            ]
-            polygon(canvas, points, brush(0xDCE8E4, min(1, far**1.55)))
+    canvas.drawColor(tint(0, 0.24))
+    if frame < 391:
+        face(
+            canvas,
+            288 + 40 * sin(frame * 0.14),
+            232,
+            1.24 + 0.25 * cos(frame * 0.16),
+            -7 + 11 * sin(frame * 0.119),
+        )
+    else:
+        chrome(
+            canvas,
+            frame,
+            288,
+            284,
+            327 + 39 * sin(frame * 0.27),
+            2.08 * ease(frame, 400, 390) - 1.48 * ease(frame, 416, 427),
+            12 * sin(frame * 0.2),
+        )
+    dust(canvas, frame)
 
 
 def finale(canvas, frame):
-    progress = ease(frame, 456, 541)
-    reveal = 1 - (1 - ramp(frame, 462, 564)) ** 2
-    floor(canvas, frame, ease(frame, 496, 565))
-    with place(canvas, 288, 283 - 175 * progress, 1.12 - 0.61 * progress + 0.5 * (1 - ease(frame, 428, 442))):
-        glow(canvas, 0, 0, 202, GOLD, 0.15)
-        canvas.drawRect(RECT(-118, -163, 236, 326), brush(0x08090C))
-        canvas.drawRect(RECT(-118, -163, 236, 326), brush(GOLD, 0.98, 2.6))
-        canvas.drawRect(RECT(-111, -156, 222, 312), brush(GOLD, 0.48, 0.78))
-        stars_in_frame(canvas, frame)
-        mark(canvas, 0, -15, 152, WHITE, 1, 14 * (1 - progress))
-        text(canvas, "ChatGPT", 0, 109, 29)
-    with place(canvas, 406 - 29 * reveal, 703 - 447 * reveal, 1.06 + 0.12 * reveal, -7 + 6 * reveal):
-        picture(canvas, "reach", -400, -232)
-        spark(canvas, 465, 167, 56, MINT, ease(frame, 506, 539))
-    canvas.drawColor(tint(0, ease(frame, 554, 567)))
-
-
-def stars_in_frame(canvas, frame):
-    for angle, distance, weight in particles(180):
-        side = angle * 33 - 105
-        level = (distance * 300 + weight * frame * 0.57) % 300 - 150
-        canvas.drawCircle(side, level, weight * 0.84, brush(GOLD, weight * 0.48))
-    glow(canvas, 0, -10, 123, 0x169E86, 0.45)
+    fog(canvas, frame, 0.52)
+    stars(canvas, frame * 0.006, 513, 0.77)
+    if frame < 465:
+        reveal = ease(frame, 422, 441)
+        with place(canvas, 288, 279, 1.57 - 0.73 * reveal, 19 - 23 * reveal):
+            for index in range(8, 0, -1):
+                size = 1.26**index * (1 - reveal * 0.32)
+                with place(canvas, 0, 0, size, index * (frame - 430) * 0.09):
+                    canvas.drawRect(RECT(-172, -217, 344, 434), brush(MINT, 0.58, 1))
+            picture(canvas, panel(0), -164, -204, 328)
+            canvas.drawRect(RECT(-164, -204, 328, 408), brush(GOLD, 0.97, 3))
+    elif frame < 500:
+        with place(canvas, 286, 280, 1, -7 + 12 * ease(frame, 463, 498)):
+            for index in range(-2, 3):
+                horizontal = 261 * index - 337 + 337 * ease(frame, 463, 478) - 279 * ease(frame, 491, 503)
+                picture(canvas, panel((4 + index) % 6), horizontal - 125, -162, 248, alpha=0.89)
+            spark(canvas, 81, 127, 164, MINT, 0.72)
+    else:
+        reveal = ease(frame, 500, 519)
+        zoom = 1 + 0.38 * ease(frame, 532, 555) + 2 * ease(frame, 553, 568)
+        with place(canvas, 288, 290, zoom, 6 - 9 * reveal):
+            canvas.translate(-288, -290)
+            title(canvas, "CHATGPT", 177, 543, WHITE, 0.87)
+            face(
+                canvas,
+                241 + 17 * cos(frame * 0.18),
+                214,
+                1.08 + 0.83 * (1 - reveal),
+                -6 + 3 * sin(frame * 0.13),
+                "warm",
+            )
+            spark(canvas, 63 + (frame - 500) * 8, 374, 154, 0xFFA465, 0.72)
+        reach = ease(frame, 506, 535)
+        with place(canvas, 580 + 113 * (1 - reach), 232 + 47 * (1 - reach), 1.41 + 0.31 * reach):
+            soft(canvas, "reach", -576, -222, 576, 1.8 + 6 * (1 - reach))
+        spark(
+            canvas,
+            580 + 113 * (1 - reach) - 110 * (1.41 + 0.31 * reach),
+            232 + 47 * (1 - reach) - 58 * (1.41 + 0.31 * reach),
+            111,
+            0xFFB467,
+            reach,
+        )
+        glow(canvas, 535, 349, 335, 0xFF5323, 0.45 * reach)
+        glow(canvas, 37, 160, 233, 0x325BEA, 0.39)
+    dust(canvas, frame, 1.18)
 
 
 def bumper(canvas, frame):
-    canvas.clear(0xFF0D0F14)
-    seconds = (frame - 567) / 30
-    intro = ease(frame, 567, 582)
-    morph = ease(frame, 584, 603)
-    glow(canvas, 288, 209, 255, 0x38BFA7, 0.098 + 0.033 * sin(seconds * 3))
-    with place(canvas, 288, 199, 1 - 0.68 * (1 - intro) + 0.06 * sin(11 * seconds) * exp(-seconds * 1.8)):
-        for color, offset in ((0xFF4084, -8), (MINT, 8), (WHITE, 0)):
-            mark(canvas, offset * (1 - intro), 0, 99, color, 1, -46 * (1 - intro))
-        text(canvas, "ChatGPT", 0, 101, 42)
-    width = 306 + 74 * morph
-    height = 15 + 44 * morph
-    field = RECT(288 - width / 2, 384 - height / 2, width, height)
-    if morph < 1:
-        canvas.drawRoundRect(field, height / 2, height / 2, brush(0x29383A))
-        canvas.drawRoundRect(
-            RECT(288 - width / 2, 384 - height / 2, width * ease(frame, 567, 589), height),
-            height / 2,
-            height / 2,
-            brush(MINT),
-        )
-    canvas.drawRoundRect(field, height / 2, height / 2, brush(0x22252A, morph))
-    canvas.drawRoundRect(field, height / 2, height / 2, brush(0x9AA6AB, 0.54 * morph, 1))
-    if morph:
-        canvas.drawLine(119, 384, 135, 384, brush(WHITE, morph, 2))
-        canvas.drawLine(127, 376, 127, 392, brush(WHITE, morph, 2))
-        canvas.drawCircle(448, 384, 20, brush(WHITE, morph))
-        canvas.drawLine(448, 393, 448, 375, brush(0, morph, 2.3))
-        for direction in (-1, 1):
-            canvas.drawLine(448, 375, 448 + direction * 8, 383, brush(0, morph, 2.3))
-        prompt = "Привет, ChatGPT!"[: int(16 * ramp(frame, 602, 644))]
-        if frame % 27 < 16 or frame < 644:
-            prompt += "│"
-        text(canvas, prompt, 155, 391, 21, WHITE, morph, "normal", "left")
+    fog(canvas, frame, 0.22)
+    reveal = ease(frame, 565, 600)
+    width = 286 - 146 * reveal
+    center = 288
+    level = 288 - 84 * reveal
+    glow(canvas, center, level, 265, MINT, 0.16)
+    chrome(canvas, frame, center, level, width, (1 - reveal) * 3.75, 42 * (1 - reveal))
+    text(canvas, "ChatGPT", 288, 362 - 34 * reveal, 47, WHITE, reveal)
+    left = 288 - 176 * reveal
+    canvas.drawRoundRect(RECT(left, 375, 352 * reveal, 55), 28, 28, brush(0x324542, 0.6 * reveal))
+    canvas.drawRoundRect(RECT(left, 375, 352 * reveal, 55), 28, 28, brush(0xBBE0D2, 0.52 * reveal, 1))
+    if frame >= 599:
+        label = "Привет, ChatGPT!"[: int(16 * ramp(frame, 602, 644))]
+        if frame % 27 < 14 or frame < 645:
+            label += "│"
+        text(canvas, label, 145, 410, 21, WHITE, 1, "normal", "left")
+        canvas.drawCircle(435, 402, 18, brush(MINT))
+        canvas.drawLine(435, 411, 435, 394, brush(0, 1, 2.4))
+        for sign in (-1, 1):
+            canvas.drawLine(435, 394, 435 + sign * 7, 401, brush(0, 1, 2.4))
+    dust(canvas, frame, 0.45)
 
 
 SHOTS = [
     (75, opening),
-    (151, universe),
-    (183, glitch),
-    (282, time_tunnel),
-    (357, encounter),
-    (428, montage),
+    (145, orbit),
+    (181, glitch),
+    (284, tunnel),
+    (359, touch),
+    (427, gallery),
     (567, finale),
     (687, bumper),
 ]

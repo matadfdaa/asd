@@ -70,7 +70,6 @@ HAIR = """M334 303 Q318 264 319 190 Q312 186 317 175 Q308 147 336 132
  L359 121 377 107 393 90 400 93 411 84 427 89 444 78 457 84 471 77 476 88
  490 82 497 91 512 96 530 114 536 130 557 129 553 137 Q574 161 569 201
  L577 246 574 259 Q599 315 577 342 L557 343 545 388"""
-HEAD = HAIR + " Q508 452 446 442 Q395 446 363 390 L349 366 334 365 Q329 347 334 303 Z"
 TORSO = (
     HAIR
     + """ L535 463 552 468 Q584 487 683 510 Q740 524 758 567
@@ -79,20 +78,59 @@ TORSO = (
 )
 
 
+def restore(original):
+    import onnxruntime as ort
+
+    resource(
+        "restore.onnx",
+        "https://github.com/facefusion/facefusion-assets/releases/download/models-3.0.0/gfpgan_1.4.onnx",
+        "accc4757b26bdb89b32b4d3500d4f79c9dff97c1dd7c7104bf9dcb95e3311385",
+    )
+    warp = np.float32([[1.27312324, -0.07423286, -284.936267], [0.07423286, 1.27312324, -128.671033]])
+    face = cv2.warpAffine(original, warp, (512, 512), flags=cv2.INTER_CUBIC)
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 5
+    session = ort.InferenceSession(str(MEDIA / "restore.onnx"), options, providers=["CPUExecutionProvider"])
+    normalized = (face[:, :, ::-1].astype("float32") / 127.5 - 1).transpose(2, 0, 1)
+    output = session.run(None, {"input": normalized[None]})[0][0].transpose(1, 2, 0)[:, :, ::-1]
+    restored = np.uint8(np.clip(output * 127.5 + 127.5, 0, 255))
+    return cv2.warpAffine(restored, 2 * cv2.invertAffineTransform(warp), (1856, 1736), flags=cv2.INTER_CUBIC)
+
+
+def light_portrait(original, base, upscale):
+    large = cv2.resize(base, (1856, 1736), interpolation=cv2.INTER_CUBIC)
+    rows, cols = np.mgrid[:1736, :1856].astype("float32") / 2
+    if upscale:
+        restored = restore(original)
+        blend = np.clip(2.35 - ((cols - 448) / 119) ** 2 - ((rows - 278) / 156) ** 2, 0, 1)
+        blend *= np.clip(np.minimum(rows - 100, 463 - rows) / 36, 0, 1)
+        large = np.uint8(large + (restored.astype("float32") - large) * blend[:, :, None] * 0.94)
+    luminance = cv2.cvtColor(large, cv2.COLOR_BGR2GRAY).astype("float32")
+    mask = matte(TORSO, 928, 868, 2)
+    mask = cv2.GaussianBlur(mask, (0, 0), 2.3)
+    rim = np.maximum(0, mask.astype("float32") - cv2.GaussianBlur(mask, (0, 0), 11))
+    key = 1 / (1 + np.exp((435 - cols + (rows - 285) * 0.21) / 28))
+    exposure = (luminance - 42) * 1.22 * (0.39 + 0.67 * key) + 6
+    edge = np.exp(-(((cols - 336) / 36) ** 2) - ((rows - 266) / 126) ** 2)
+    edge += 0.24 * np.exp(-(((cols - 387) / 142) ** 2) - ((rows - 107) / 65) ** 2)
+    fill = (np.minimum(luminance, 178) * edge * 0.99 + rim * 1.4) * (1 - key)
+    graded = exposure[:, :, None] * np.float32([1.02, 1.035, 1.0]) + fill[:, :, None] * np.float32(
+        [0.83, 1.35, 0.19]
+    )
+    save("hero", np.dstack((np.uint8(graded.clip(0, 255)), mask)))
+    save("silver", np.dstack((mono(large, 1.25, -42), mask)))
+    warm = large.astype("float32") * (0.53 + 0.48 * key[:, :, None]) + fill[:, :, None] * np.float32(
+        [1.48, 0.64, 0.29]
+    )
+    save("warm", np.dstack((np.uint8(warm.clip(0, 255)), mask)))
+
+
 def portrait(photo, upscale):
     if photo is None or photo.shape[:2] != (217, 232):
         raise ValueError("Use the original 232 × 217 portrait")
     original = cv2.resize(photo, (928, 868), interpolation=cv2.INTER_LANCZOS4)
     face = cv2.addWeighted(enlarge(photo), 0.82, original, 0.18, 0) if upscale else original
-    rows, cols = np.mgrid[:868, :928]
-    shade = np.exp(-(((cols - 486) / 22) ** 2) - ((rows - 261) / 11) ** 2)
-    mirror = cv2.warpAffine(face, np.float32([[-1, 0, 882], [0, 1, -6]]), (928, 868))
-    face = np.uint8(face + (mirror.astype(float) - face) * 0.74 * shade[:, :, None])
-    body = mono(face, 1.18, -23)
-    key = 0.36 + 0.72 / (1 + np.exp((399 - cols - 0.23 * (rows - 240)) / 44))
-    body = np.uint8((body * key[:, :, None]).clip(0, 255))
-    save("portrait", np.dstack((body, matte(TORSO, 928, 868, 1))))
-    return np.dstack((face, matte(HEAD, 928, 868, 1)))
+    light_portrait(original, face, upscale)
 
 
 def frame(video, number):
@@ -103,75 +141,14 @@ def frame(video, number):
     return cv2.resize(image, (1152, 1152), interpolation=cv2.INTER_CUBIC)
 
 
-def overlay(base, top):
-    alpha = top[:, :, 3:] / 255
-    base[:, :, :3] = np.uint8(base[:, :, :3] * (1 - alpha) + top[:, :, :3] * alpha)
-    base[:, :, 3] = np.maximum(base[:, :, 3], top[:, :, 3])
-
-
-def cutout(video, head, name, number, path, chin, width, angle, neck, stroke, flip=False):
-    source = frame(video, number)
-    if name == "reach":
-        source[940:, 986:] = cv2.resize(source[929:1072, 920:980][:, ::-1], (166, 212))
-    elif name == "caster":
-        source = np.zeros_like(source)
-    else:
-        source = mono(source, 1.13, -10)
-    if name in ("reach", "lean"):
-        source[1080:] = source[1008:1080][::-1]
-    body = np.dstack((source, matte(path)))
-    skin = head[433:507, 388:521, :3]
-    skin = cv2.addWeighted(skin, 0.53, mono(skin), 0.4, 0) if name == "reach" else mono(skin, 0.9)
-    neck_mask = matte(neck)
-    left, top, span, height = cv2.boundingRect(neck_mask)
-    patch = np.zeros_like(source)
-    patch[top : top + height, left : left + span] = cv2.resize(skin, (span, height))
-    overlay(body, np.dstack((patch, neck_mask)))
-    transform = cv2.getRotationMatrix2D((447, 440), -angle, width * 2 / 274)
-    transform[:, 2] += np.array(chin) * 2 - (447, 440)
-    color = head[:, :, :3] if name == "reach" else mono(head, 1.23, -23)
-    if name == "reach":
-        color = cv2.addWeighted(color, 0.61, mono(color), 0.46, 6)
-    if name == "caster":
-        shade = 0.12 + 1.1 / (1 + np.exp((454 - np.arange(928)) / 19))
-        color = np.uint8((color * shade[None, :, None]).clip(0, 255))
-    layer = np.dstack((color, head[:, :, 3]))
-    if flip:
-        layer = cv2.flip(layer, 1)
-        transform[:, 2] -= transform[:, :2] @ [33, 0]
-    layer = cv2.GaussianBlur(layer, (0, 0), max(0.5, 60 / width))
-    overlay(body, cv2.warpAffine(layer, transform, (1152, 1152), flags=cv2.INTER_CUBIC))
-    if stroke:
-        alpha = body[:, :, 3].copy()
-        size = 4 * stroke + 1
-        edge = cv2.dilate(alpha, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (size, size)))
-        body[alpha < 126, :3] = 255
-        body[:, :, 3] = cv2.GaussianBlur(edge, (3, 3), 0.55)
-    save(name, body)
-
-
-def figures(video, head):
-    cutout(
-        video,
-        head,
-        "lean",
-        197,
-        """
-        M202 241 L224 267 294 227 354 263 405 286 Q420 293 427 327 L452 392
-        462 461 456 547 451 576 408 576 383 490 390 454 378 475 395 576 186 576
-        188 514 166 576 118 576 136 485 135 404 Q118 331 139 317 L194 276Z""",
-        (242, 250),
-        148,
-        -13,
-        "M207 198 L211 243 Q215 253 237 266 L287 230 276 192 Z",
-        4,
-    )
-    cutout(
-        video,
-        head,
-        "fall",
-        265,
-        """
+def figures(video):
+    reach = frame(video, 550)
+    hand = matte("""M389 390 Q378 376 420 352 Q461 339 468 294 L470 278 Q461 211 455 182
+        Q451 149 470 163 Q487 182 497 258 Q501 295 519 278 Q552 242 576 231
+        L576 261 543 301 576 319 576 393 549 366 Q527 414 492 398 L460 380
+        Q444 378 406 395 Q393 399 389 390 Z""")
+    save("reach", np.dstack((reach, cv2.GaussianBlur(hand, (0, 0), 2))))
+    silhouette = matte("""
         M416 165 L432 183 465 213 458 229 457 272 437 335 409 387 389 417 374 421
         361 437 338 441 327 437 350 423 329 427 324 423 344 414 327 416 325 412
         348 401 340 387 345 384 363 405 393 356 406 295 362 326 355 336 326 360
@@ -179,106 +156,27 @@ def figures(video, head):
         115 389 96 386 Q51 391 28 368 L31 361 98 369 160 335 225 310 274 257 320 222
         286 205 383 175 370 144 352 130 338 124 340 119 358 121 340 106 344 102
         361 113 350 90 354 87 371 104 368 80 375 80 387 111 391 100 396 99 393 128
-        410 150 428 154Z""",
-        (432, 194),
-        78,
-        64,
-        "M450 156 L416 182 434 208 472 217 487 187Z",
-        4,
-    )
-    cutout(
-        video,
-        head,
-        "point",
-        319,
-        """
-        M96 194 L128 207 147 217 154 247 180 225 205 216 Q212 216 206 221 L194 226
-        196 245 163 258 169 270 151 283 169 335 178 354 177 366 171 371 174 407 174 453
-        177 506 Q197 518 209 524 L207 530 180 529 163 524 151 523 150 439 134 398
-        122 450 121 506 138 541 Q138 553 114 542 L103 513 96 448 99 392 92 371 82 366
-        92 296 68 247 Q56 224 84 209Z""",
-        (117, 197),
-        60,
-        -3,
-        "M98 166 L96 195 126 206 133 173Z",
-        2,
-        True,
-    )
-    cutout(
-        video,
-        head,
-        "bow",
-        385,
-        """
-        M194 190 L217 177 264 156 Q323 147 356 186 Q399 221 347 257 L359 305 Q359 337 345 346
-        L336 393 332 461 321 530 340 565 Q334 571 312 566 L295 552 289 541 262 564 Q224 571 226 563
-        L254 529 249 442 250 405 238 346 236 287 Q198 294 197 260 L189 204Z
-        M293 351 L287 405 288 527 295 525 300 391Z""",
-        (239, 197),
-        80,
-        -24,
-        "M209 156 L246 204 275 170 252 135Z",
-        4,
-    )
-    cutout(
-        video,
-        head,
-        "reach",
-        550,
-        """
-        M384 310 L445 276 468 292 470 277 Q459 202 455 178 Q454 151 471 164
-        Q492 184 498 262 Q503 296 520 276 Q563 229 576 230 L576 261 544 302
-        576 318 576 397 547 365 Q559 421 520 432 L497 429 493 463 518 482 545 474 576 474
-        576 576 318 576 335 495 350 393 Q259 435 291 459 L311 481 304 513 291 493 272 472
-        256 476 Q267 423 312 405 L356 382 369 330 381 325Z""",
-        (400, 308),
-        120,
-        -6,
-        "M379 256 L388 310 397 323 446 277 439 248 Z",
-        0,
-    )
-    cutout(
-        video,
-        head,
-        "caster",
-        125,
-        """
-        M254 107 L222 135 153 252 158 293 197 275 221 288 276 411 315 416 356 410
-        403 381 422 313 391 279 339 137 308 119Z""",
-        (282, 142),
-        97,
-        -6,
-        "M257 95 L264 143 305 162 311 100 Z",
-        0,
-    )
-    hands = frame(video, 125)
-    save(
-        "hands",
-        np.dstack(
-            (
-                mono(hands, 1.12, -12),
-                matte("""M154 293 Q150 263 187 215 L212 219
-        216 190 Q221 163 257 135 Q271 131 261 149 L245 173 275 143 Q303 125 291 145
-        L262 174 Q279 157 303 159 Q317 158 310 169 L275 181 Q302 176 323 194 L326 212
-        296 199 279 197 Q254 235 218 240 L198 260 173 286 Z
-        M420 299 Q430 330 404 381 L378 385 380 416 Q351 487 339 471 L352 440
-        Q332 484 313 475 L336 447 294 461 277 458 278 444 314 444 326 426
-        Q282 437 276 425 L279 421 313 418 351 389 379 361 399 366Z"""),
-            )
-        ),
-    )
+        410 150 428 154Z""").copy()
+    cv2.ellipse(silhouette, (942, 360), (78, 96), 54, 0, 360, 255, -1)
+    silhouette = cv2.GaussianBlur(silhouette, (0, 0), 2)
+    rim = cv2.subtract(silhouette, cv2.GaussianBlur(silhouette, (0, 0), 8))
+    tint = mono(frame(video, 265), 0.16, 0)
+    tint[240:450, 844:1060] = 9
+    save("fall", np.dstack((cv2.add(tint, cv2.merge([rim] * 3)), silhouette)))
     palm = frame(video, 338)
     patch = matte("M59 319 H179 V409 L119 423 89 405 62 381Z")
     patch = cv2.GaussianBlur(patch, (0, 0), 8) / 255
     palm = np.uint8(palm * (1 - patch[:, :, None]) + patch[:, :, None] * 246)
+    palm_alpha = matte(
+        "M0 383 Q9 366 103 389 L80 364 Q68 326 98 351 L147 391 169 405 182 433 Q195 431 205 468 L214 501 232 539 252 576 0 576 Z"
+    )
+    palm_alpha = np.uint8(palm_alpha * np.clip(np.arange(1152) / 105, 0, 1))
     save(
         "palm",
         np.dstack(
             (
                 mono(palm),
-                matte(
-                    "M0 383 Q9 366 103 389 L80 364 Q68 326 98 351 L147 391 169 405 182 433 Q195 431 205 468 L214 501 232 539 252 576 0 576 Z"
-                ),
+                palm_alpha,
             )
         ),
     )
@@ -311,8 +209,41 @@ def captions(video):
         save(f"line{start}", np.dstack((np.full_like(strip, 255), opacity)))
 
 
+def studio_plates():
+    random = np.random.default_rng(507)
+    fog = np.zeros((1536, 1536), "float32")
+    for octave in range(3, 11):
+        noise = random.normal(size=(2**octave, 2**octave)).astype("float32")
+        fog += cv2.resize(noise, fog.shape, interpolation=cv2.INTER_CUBIC) * 0.62 ** (octave - 3)
+    fog = np.maximum(0, (fog + 2.55) * 0.21) ** 2
+    save("haze", np.uint8(np.clip(fog[:, :, None] * np.float32([83, 104, 72]), 0, 255)))
+    shape = cv2.imread(str(MEDIA / "mark.png"), -1)[:, :, 3]
+    shape = cv2.copyMakeBorder(shape, 20, 20, 20, 20, cv2.BORDER_CONSTANT)
+    field = cv2.distanceTransform(np.uint8(shape > 127), cv2.DIST_L2, 5)
+    height = np.sqrt(np.clip(1 - ((np.minimum(field, 42) - 42) / 42) ** 2, 0, 1)) * 17 + np.minimum(field, 8)
+    normal_y, normal_x = np.gradient(cv2.GaussianBlur(height, (0, 0), 1.65))
+    normal = 1 / np.sqrt(1 + normal_x**2 + normal_y**2)
+    rows, cols = np.mgrid[:1064, :1064].astype("float32") / 1064
+    reflect = normal * (normal_y * 0.83 + normal_x * 0.41) + 0.43 * rows + 0.16 * cols
+    band = np.cos(7.1 * reflect + 1.65 + 0.21 * np.sin(7 * cols))
+    silver = np.interp(
+        band,
+        [-1, -0.98, -0.6, -0.4, -0.23, -0.175, 0.04, 0.16, 0.31, 0.75, 0.93, 1],
+        [244, 145, 43, 56, 218, 254, 132, 16, 30, 151, 254, 225],
+    )
+    glint = (1 - normal) ** 2 * 340 + np.exp(-(((field - 8) / 1.6) ** 2)) * 77
+    green = np.maximum(0, -normal_x * normal - 0.23) * np.clip(1.3 - rows, 0, 1) * 278
+    metal = (silver + glint)[:, :, None] * [1.04, 1.02, 0.94] + green[:, :, None] * [0.63, 1, 0.07]
+    save("chrome", np.dstack((np.uint8(metal.clip(0, 255)), shape)))
+
+
 def prepare(clip, photo, upscale):
     MEDIA.mkdir(exist_ok=True)
+    resource(
+        "anton.ttf",
+        "https://raw.githubusercontent.com/google/fonts/main/ofl/anton/Anton-Regular.ttf",
+        "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab",
+    )
     resource(
         "earth.jpg",
         "https://raw.githubusercontent.com/mrdoob/three.js/r163/examples/textures/planets/earth_atmos_2048.jpg",
@@ -324,10 +255,11 @@ def prepare(clip, photo, upscale):
         "2b4a04ddc2395b20d168694d3850ce2050a702c4a0cdeb4d8b31b9a970481a8c",
     )
     save("mark", raster(mark.replace(b"<path ", b'<path fill="white" '), 1024, 1024))
+    studio_plates()
     video = cv2.VideoCapture(str(clip))
     if int(video.get(cv2.CAP_PROP_FRAME_COUNT)) != 687:
         raise ValueError("The edit requires the 687-frame reference")
-    head = portrait(cv2.imread(str(photo)), upscale)
-    figures(video, head)
+    portrait(cv2.imread(str(photo)), upscale)
+    figures(video)
     captions(video)
     video.release()
